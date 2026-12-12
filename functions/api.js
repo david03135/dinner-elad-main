@@ -26,6 +26,7 @@ const OPERATOR_ALLOWED_ACTIONS = new Set([
   'undo_last_action'
 ]);
 
+
 const UPLOAD_PROFILES = {
   upload_logo_binary: {
     allowedExt: ['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif'],
