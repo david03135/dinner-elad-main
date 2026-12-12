@@ -930,6 +930,84 @@ body {
   z-index: 101;
 }
 
+/* Campaign Slides Overlay (Adaptive Aspect-Ratio + Ambient Backdrop) */
+.slides-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 82;
+  background: rgba(4, 8, 20, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3vh 3vw;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.65s ease;
+  overflow: hidden;
+}
+
+.slides-overlay.active {
+  opacity: 1;
+}
+
+.slides-ambient-bg {
+  position: absolute;
+  inset: -40px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(36px) brightness(0.45) saturate(1.2);
+  transform: scale(1.1);
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.slides-ornate-frame {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 92vw;
+  max-height: 90vh;
+  padding: 5px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--gold-bright) 0%, var(--gold-main) 50%, var(--gold-deep) 100%);
+  box-shadow:
+    0 24px 80px rgba(0, 0, 0, 0.92),
+    0 0 50px var(--glow-accent);
+  transform: scale(0.96);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.slides-overlay.active .slides-ornate-frame {
+  transform: scale(1);
+}
+
+.slides-ornate-inner {
+  width: 100%;
+  height: 100%;
+  background: #040814;
+  border-radius: 11px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slide-stage-img {
+  display: block;
+  max-width: calc(92vw - 10px);
+  max-height: calc(90vh - 10px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  transition: transform 0.3s ease;
+}
+
+.slides-overlay.trim-borders .slide-stage-img {
+  transform: scale(1.032);
+}
+
 /* Media Presentation Overlay */
 .media-stage-overlay {
   position: fixed;
@@ -1129,6 +1207,16 @@ body {
   </main>
 </div>
 
+<!-- Campaign Slides / Interstitial Banners -->
+<div class="slides-overlay" id="slidesOverlay">
+  <div class="slides-ambient-bg" id="slidesAmbientBg"></div>
+  <div class="slides-ornate-frame">
+    <div class="slides-ornate-inner">
+      <img id="slideStageImg" class="slide-stage-img" alt="שקופית קמפיין">
+    </div>
+  </div>
+</div>
+
 <!-- Standby / Welcome Screen -->
 <div class="standby-overlay" id="standbyOverlay">
   <div class="standby-logo-wrap">
@@ -1234,6 +1322,16 @@ const DisplayApp = (() => {
     localFileUpdatedAt: 0,
     appliedOnlineMediaUrl: '',
     mediaChannel: createMediaChannel(),
+    slides: {
+      activeList: [],
+      config: { enabled: false, intervalSec: 180, durationSec: 10, trimBorders: true },
+      index: 0,
+      isShowing: false,
+      lastShownAt: Date.now(),
+      hideTimer: null,
+      lastTriggerId: 0,
+      initialized: false
+    },
     scroll: {
       right: { offset: 0, dir: 1, pauseUntil: performance.now() + SCROLL_PAUSE_MS },
       left: { offset: 0, dir: 1, pauseUntil: performance.now() + SCROLL_PAUSE_MS }
@@ -1262,7 +1360,8 @@ const DisplayApp = (() => {
       'standbyLogoLeft', 'standbyTitle', 'standbySubtitle',
       'goalCelebrationBanner', 'confettiCanvas', 'popupOverlay', 'popupBrickCard',
       'popupLogo', 'popupBadge', 'popupTitle', 'popupAmount', 'popupNote',
-      'customFontStyle', 'mediaStageOverlay', 'mediaOrnateFrame', 'presentationVideo'
+      'customFontStyle', 'mediaStageOverlay', 'mediaOrnateFrame', 'presentationVideo',
+      'slidesOverlay', 'slidesAmbientBg', 'slideStageImg'
     ].forEach(id => {
       dom[id] = document.getElementById(id);
     });
@@ -1504,8 +1603,9 @@ const DisplayApp = (() => {
     const popupActive = dom.popupOverlay.classList.contains('is-visible');
     const mediaActive = dom.mediaStageOverlay.classList.contains('active');
     const standbyActive = dom.standbyOverlay.classList.contains('active');
+    const slidesActive = dom.slidesOverlay && dom.slidesOverlay.classList.contains('active');
 
-    if (state.autoScrollEnabled && !popupActive && !mediaActive && !standbyActive && !document.hidden) {
+    if (state.autoScrollEnabled && !popupActive && !mediaActive && !standbyActive && !slidesActive && !document.hidden) {
       ['right', 'left'].forEach(side => {
         const vp = dom[side + 'WingViewport'];
         const tr = dom[side + 'WingTrack'];
@@ -2055,7 +2155,92 @@ const DisplayApp = (() => {
 
     updateCountdownDisplay();
     applyMediaState(data.media || null, false);
+    syncSlidesFromState(data);
     ingestPopups(data);
+  }
+
+  /* ========================================================================
+     Campaign Slides Scheduler & Adaptive Display
+     ======================================================================== */
+  function hideCampaignSlide() {
+    if (state.slides.hideTimer) {
+      clearTimeout(state.slides.hideTimer);
+      state.slides.hideTimer = null;
+    }
+    state.slides.isShowing = false;
+    state.slides.lastShownAt = Date.now();
+    if (dom.slidesOverlay) dom.slidesOverlay.classList.remove('active');
+  }
+
+  function showCampaignSlide(slide) {
+    if (!slide || !slide.url || !dom.slidesOverlay) return;
+    if (state.slides.hideTimer) clearTimeout(state.slides.hideTimer);
+
+    state.slides.isShowing = true;
+    state.slides.lastShownAt = Date.now();
+    dom.slidesOverlay.classList.toggle('trim-borders', state.slides.config.trimBorders !== false);
+    dom.slidesAmbientBg.style.backgroundImage = `url("${slide.url}")`;
+    dom.slideStageImg.onload = () => {
+      if (state.slides.isShowing) dom.slidesOverlay.classList.add('active');
+    };
+    dom.slideStageImg.onerror = () => hideCampaignSlide();
+    dom.slideStageImg.src = slide.url;
+    if (dom.slideStageImg.complete) dom.slidesOverlay.classList.add('active');
+
+    const durMs = Math.max(3, Number(state.slides.config.durationSec) || 10) * 1000;
+    state.slides.hideTimer = setTimeout(hideCampaignSlide, durMs);
+  }
+
+  function syncSlidesFromState(data) {
+    const cfg = data.slidesConfig || {};
+    state.slides.config = {
+      enabled: Boolean(cfg.enabled),
+      intervalSec: Math.max(15, Number(cfg.intervalSec) || 180),
+      durationSec: Math.max(3, Number(cfg.durationSec) || 10),
+      trimBorders: cfg.trimBorders !== false
+    };
+    state.slides.activeList = (Array.isArray(data.slides) ? data.slides : []).filter(s => s && s.active !== false && s.url);
+
+    if (dom.slidesOverlay) {
+      dom.slidesOverlay.classList.toggle('trim-borders', state.slides.config.trimBorders);
+    }
+
+    const triggerId = Number(cfg.triggerNowId) || 0;
+    if (!state.slides.initialized) {
+      state.slides.initialized = true;
+      state.slides.lastTriggerId = triggerId;
+      state.slides.lastShownAt = Date.now();
+    } else if (triggerId && triggerId !== state.slides.lastTriggerId) {
+      state.slides.lastTriggerId = triggerId;
+      const serverNow = Date.now() + state.serverTimeOffsetMs;
+      if (Math.abs(serverNow - triggerId) <= 45000 && state.slides.activeList.length > 0) {
+        const chosen = cfg.triggerSlideId
+          ? (state.slides.activeList.find(s => s.id === cfg.triggerSlideId) || state.slides.activeList[0])
+          : state.slides.activeList[state.slides.index++ % state.slides.activeList.length];
+        showCampaignSlide(chosen);
+      }
+    }
+
+    if (!state.slides.config.enabled && state.slides.isShowing && !state.slides.hideTimer) {
+      hideCampaignSlide();
+    }
+    if (state.slides.activeList.length === 0 && state.slides.isShowing) {
+      hideCampaignSlide();
+    }
+  }
+
+  function tickSlidesScheduler() {
+    const st = state.slides;
+    if (!st.config.enabled || st.activeList.length === 0 || st.isShowing) return;
+    if (document.hidden || state.popupActive) return;
+    if (dom.standbyOverlay.classList.contains('active') || dom.mediaStageOverlay.classList.contains('active')) return;
+
+    const elapsedMs = Date.now() - st.lastShownAt;
+    if (elapsedMs >= st.config.intervalSec * 1000) {
+      const slide = st.activeList[st.index % st.activeList.length];
+      st.index = (st.index + 1) % st.activeList.length;
+      showCampaignSlide(slide);
+    }
   }
 
   /* ========================================================================
@@ -2221,7 +2406,10 @@ const DisplayApp = (() => {
     updateResponsiveLayout();
     bindEvents();
     requestAnimationFrame(animateWings);
-    setInterval(updateCountdownDisplay, 500);
+    setInterval(() => {
+      updateCountdownDisplay();
+      tickSlidesScheduler();
+    }, 500);
     pollServer();
   }
 

@@ -544,6 +544,35 @@ th {
   flex-shrink: 0;
 }
 
+.slides-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.slide-thumb-card {
+  background: rgba(8, 16, 38, 0.78);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slide-thumb-card.is-disabled {
+  opacity: 0.55;
+}
+
+.slide-thumb-img {
+  width: 100%;
+  height: 125px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #040814;
+}
+
 .media-transport {
   display: flex;
   flex-wrap: wrap;
@@ -656,7 +685,7 @@ th {
   <nav class="nav-tabs" id="navTabs">
     <button type="button" class="tab-btn active" data-tab="goalsTab">1. עדכון יעדים והוספת מתרים</button>
     <button type="button" class="tab-btn admin-only" data-tab="popupTab">2. הודעות, טיימר ומצב המתנה</button>
-    <button type="button" class="tab-btn admin-only" data-tab="presentationTab">3. הקרנת מצגת / וידאו</button>
+    <button type="button" class="tab-btn admin-only" data-tab="presentationTab">3. מצגת, וידאו ושקופיות קמפיין</button>
     <button type="button" class="tab-btn admin-only" data-tab="settingsTab">4. הגדרות, מיתוג, מקלידים ונתונים</button>
     <button type="button" class="tab-btn admin-only" data-tab="logsTab">5. יומן פעולות (לוג)</button>
   </nav>
@@ -984,6 +1013,57 @@ th {
           <span id="mediaVolPct" style="min-width:44px; text-align:left; font-weight:700; color:var(--gold-light);">100%</span>
         </div>
       </div>
+    </div>
+
+    <!-- Campaign Slides / Interstitial Banners -->
+    <div class="card">
+      <h2>
+        <span>שקופיות קמפיין / כרזות אווירה (הצגה מחזורית אוטומטית)</span>
+        <span id="slidesStatusBadge" style="font-size:0.84rem; color:var(--muted);">כבוי</span>
+      </h2>
+      <p style="color:var(--muted); font-size:0.88rem; margin-bottom:14px;">
+        מומלץ להציג שקופית אחת כל <strong>180 שניות (3 דקות)</strong> למשך <strong>10 שניות</strong>. המסך משלים אוטומטית רקע מטושטש תואם וחותך שולי הדפסה לבנים להתאמה מלאה לכל יחס מסך, ומקפיץ תרומות חיות מעל השקופית.
+      </p>
+
+      <div class="row-inputs">
+        <div class="form-group">
+          <label>מרווח בין שקופיות בשניות (מומלץ: 180)</label>
+          <input type="number" id="slidesIntervalSec" value="180" min="15" max="3600" step="15">
+        </div>
+        <div class="form-group">
+          <label>משך תצוגה של כל שקופית בשניות (מומלץ: 10)</label>
+          <input type="number" id="slidesDurationSec" value="10" min="3" max="60">
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:18px; margin-bottom:12px;">
+        <label class="checkbox-row" style="margin:0;">
+          <input type="checkbox" id="slidesEnabled">
+          <span>הפעל הצגה מחזורית אוטומטית על המסך</span>
+        </label>
+        <label class="checkbox-row" style="margin:0;">
+          <input type="checkbox" id="slidesTrimBorders" checked>
+          <span>חתוך אוטומטית שולי הדפסה לבנים (זום קל למסך רחב)</span>
+        </label>
+      </div>
+
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+        <button type="button" class="btn btn-gold" id="saveSlidesConfigBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>שמור הגדרות שקופיות</span>
+        </button>
+        <button type="button" class="btn btn-outline" id="triggerSlideNowBtn">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span>הצג שקופית כעת</span>
+        </button>
+        <input type="file" id="slideFileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display:none;">
+        <button type="button" class="btn btn-outline" id="uploadSlideBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>העלה שקופיות / כרזות (ניתן לבחור כמה יחד)</span>
+        </button>
+      </div>
+
+      <div id="slidesListGrid" class="slides-gallery-grid"></div>
     </div>
   </section>
 
@@ -1440,7 +1520,7 @@ const AdminApp = (() => {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
-    async optimizeHighResLogo(file) {
+    async optimizeHighResLogo(file, maxDim = 1400) {
       if (!file || file.type === 'image/svg+xml' || file.size < 800 * 1024) {
         return { blob: file, name: file.name, type: file.type || 'image/png' };
       }
@@ -1449,7 +1529,6 @@ const AdminApp = (() => {
         const objectUrl = URL.createObjectURL(file);
         img.onload = () => {
           URL.revokeObjectURL(objectUrl);
-          const maxDim = 1400;
           let { width, height } = img;
           if (width > maxDim || height > maxDim) {
             const ratio = Math.min(maxDim / width, maxDim / height);
@@ -1524,6 +1603,9 @@ const AdminApp = (() => {
       'mediaTimeLabel', 'mediaSeekSlider', 'mediaBack10Btn', 'mediaPlayBtn',
       'mediaPauseBtn', 'mediaFwd10Btn', 'mediaRestartBtn', 'mediaVolPct',
       'mediaMuteBtn', 'mediaVolumeSlider',
+      'slidesStatusBadge', 'slidesIntervalSec', 'slidesDurationSec', 'slidesEnabled',
+      'slidesTrimBorders', 'saveSlidesConfigBtn', 'triggerSlideNowBtn',
+      'slideFileInput', 'uploadSlideBtn', 'slidesListGrid',
       'setTitle', 'setSubtitle', 'setGlobalGoal', 'setHighThreshold',
       'setPrimaryColor', 'resetPrimaryBtn', 'setAccentColor', 'resetAccentBtn',
       'logoFileInput', 'triggerLogoBtn', 'clearLogoBtn', 'setLogoUrl',
@@ -1922,6 +2004,29 @@ const AdminApp = (() => {
     }
   ];
 
+  function renderSlidesList() {
+    if (!dom.slidesListGrid || !state.user || state.user.role !== 'admin') return;
+    const slides = state.data?.slides || [];
+    if (slides.length === 0) {
+      dom.slidesListGrid.innerHTML = '<div style="color:var(--muted); font-size:0.9rem;">טרם הועלו שקופיות קמפיין</div>';
+      return;
+    }
+    dom.slidesListGrid.innerHTML = slides.map(s => {
+      const isActive = s.active !== false;
+      return `
+        <div class="slide-thumb-card ${isActive ? '' : 'is-disabled'}" data-slide-id="${Utils.escapeHtml(s.id)}">
+          <img class="slide-thumb-img" src="${Utils.escapeHtml(s.url)}" alt="${Utils.escapeHtml(s.name || 'שקופית')}">
+          <div style="font-size:0.82rem; font-weight:700; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${Utils.escapeHtml(s.name || 'שקופית')}</div>
+          <div class="quick-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-slide-op="trigger_now">הצג כעת</button>
+            <button type="button" class="btn btn-outline btn-sm" data-slide-op="toggle_slide">${isActive ? 'השבת' : 'הפעל'}</button>
+            <button type="button" class="btn btn-danger btn-sm" data-slide-op="delete_slide">מחק</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
   function updateLogoPreview(slot) {
     if (!slot) {
       LOGO_SLOTS.forEach(s => updateLogoPreview(s));
@@ -2000,6 +2105,20 @@ const AdminApp = (() => {
     dom.mediaStateLabel.textContent = media.active
       ? (media.playing ? 'מצב: מוקרן כעת על המסך הראשי (מתנגן)' : 'מצב: מוקרן על המסך הראשי (מושהה)')
       : 'מצב: מוסתר';
+
+    const slidesCfg = data.slidesConfig || {};
+    if (!isSilentPoll) {
+      dom.slidesEnabled.checked = Boolean(slidesCfg.enabled);
+      dom.slidesIntervalSec.value = Number(slidesCfg.intervalSec) || 180;
+      dom.slidesDurationSec.value = Number(slidesCfg.durationSec) || 10;
+      dom.slidesTrimBorders.checked = slidesCfg.trimBorders !== false;
+    }
+    const activeSlidesCount = (data.slides || []).filter(s => s.active !== false).length;
+    dom.slidesStatusBadge.textContent = slidesCfg.enabled
+      ? `פעיל (${activeSlidesCount} שקופיות • כל ${slidesCfg.intervalSec || 180} שנ׳)`
+      : `כבוי (${(data.slides || []).length} שמורות)`;
+    dom.slidesStatusBadge.style.color = slidesCfg.enabled ? 'var(--success)' : 'var(--muted)';
+    renderSlidesList();
 
     if (Date.now() - state.lastTelemetryAt >= 2500) {
       state.mediaPosition = Number(media.position) || 0;
@@ -2494,6 +2613,82 @@ const AdminApp = (() => {
         }
       };
     }
+
+    // Campaign Slides
+    dom.uploadSlideBtn.addEventListener('click', () => dom.slideFileInput.click());
+    dom.slideFileInput.addEventListener('change', async () => {
+      const files = Array.from(dom.slideFileInput.files || []);
+      if (files.length === 0) return;
+      showToast(`מעבד ומעלה ${files.length} שקופיות לענן...`);
+      try {
+        let lastData = null;
+        for (const file of files) {
+          const opt = await Utils.optimizeHighResLogo(file, 2200);
+          const json = await ApiClient.uploadBinary('upload_slide_binary', opt.blob, opt.name, opt.type);
+          lastData = json.data;
+        }
+        if (lastData) applyData(lastData);
+        showToast('השקופיות הועלו ונשמרו בהצלחה!');
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        dom.slideFileInput.value = '';
+      }
+    });
+
+    dom.saveSlidesConfigBtn.addEventListener('click', async () => {
+      try {
+        const res = await ApiClient.call({
+          action: 'manage_slides',
+          op: 'update_config',
+          enabled: dom.slidesEnabled.checked,
+          intervalSec: Number(dom.slidesIntervalSec.value) || 180,
+          durationSec: Number(dom.slidesDurationSec.value) || 10,
+          trimBorders: dom.slidesTrimBorders.checked
+        });
+        applyData(res.data);
+        showToast('הגדרות השקופיות נשמרו!');
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    dom.triggerSlideNowBtn.addEventListener('click', async () => {
+      try {
+        const res = await ApiClient.call({ action: 'manage_slides', op: 'trigger_now' });
+        applyData(res.data, true);
+        showToast('השקופית משודרת כעת למסך!');
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+
+    dom.slidesListGrid.addEventListener('click', async e => {
+      const btn = e.target.closest('button[data-slide-op]');
+      const card = e.target.closest('.slide-thumb-card[data-slide-id]');
+      if (!btn || !card) return;
+      const op = btn.dataset.slideOp;
+      const slideId = card.dataset.slideId;
+      if (op === 'delete_slide') {
+        askConfirm('מחיקת שקופית', 'האם למחוק לצמיתות שקופית זו מהענן?', async () => {
+          try {
+            const res = await ApiClient.call({ action: 'manage_slides', op, slideId });
+            applyData(res.data);
+            showToast('השקופית נמחקה');
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        return;
+      }
+      try {
+        const res = await ApiClient.call({ action: 'manage_slides', op, slideId });
+        applyData(res.data, op === 'trigger_now');
+        showToast(op === 'trigger_now' ? 'השקופית משודרת כעת!' : 'סטטוס השקופית עודכן');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
 
     // Tab 4: Settings, Branding, Fonts, Operators, Import & Backup
     dom.resetPrimaryBtn.addEventListener('click', () => { dom.setPrimaryColor.value = '#0b142e'; });

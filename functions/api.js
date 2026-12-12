@@ -61,6 +61,18 @@ const UPLOAD_PROFILES = {
       mov: 'video/quicktime',
       m4v: 'video/x-m4v'
     }
+  },
+  upload_slide_binary: {
+    allowedExt: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+    defaultName: 'slide.webp',
+    errorExt: 'פורמט שקופית לא נתמך (מותרים: PNG, JPG, WEBP, GIF)',
+    mimeMap: {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      gif: 'image/gif'
+    }
   }
 };
 
@@ -132,7 +144,16 @@ function createDefaultData() {
       title: 'ברוכים הבאים',
       subtitle: 'הדינר המרכזי יחל בעוד מספר רגעים'
     },
-    media: createDefaultMedia()
+    media: createDefaultMedia(),
+    slides: [],
+    slidesConfig: {
+      enabled: false,
+      intervalSec: 180,
+      durationSec: 10,
+      trimBorders: true,
+      triggerNowId: 0,
+      triggerSlideId: ''
+    }
   };
 }
 
@@ -168,6 +189,8 @@ function mergeWithDefaults(raw) {
     timer: { ...defaults.timer, ...(safe.timer || {}) },
     standby: { ...defaults.standby, ...(safe.standby || {}) },
     media: { ...defaults.media, ...(safe.media || {}) },
+    slidesConfig: { ...defaults.slidesConfig, ...(safe.slidesConfig || {}) },
+    slides: Array.isArray(safe.slides) ? safe.slides : [],
     pledgers: Array.isArray(safe.pledgers) ? safe.pledgers : [],
     popupQueue: Array.isArray(safe.popupQueue) ? safe.popupQueue : [],
     operators: Array.isArray(safe.operators) ? safe.operators : [],
@@ -383,11 +406,15 @@ async function handleBinaryUpload(headerAction, request, env, adminPass) {
   }[logoAngle];
 
   let objectKey = '';
+  let slideId = '';
   if (headerAction === 'upload_logo_binary') {
     await removeOldLogos(bucket, logoAngleMeta.prefix);
     objectKey = `${logoAngleMeta.prefix}.${ext}`;
   } else if (headerAction === 'upload_font_binary') {
     objectKey = `font_${fontTarget}.${ext}`;
+  } else if (headerAction === 'upload_slide_binary') {
+    slideId = `slide_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    objectKey = `${slideId}.${ext}`;
   } else {
     objectKey = `presentation.${ext}`;
   }
@@ -419,6 +446,22 @@ async function handleBinaryUpload(headerAction, request, env, adminPass) {
     addLog(data, adminActor, 'settings', 'upload_font', `הועלה פונט מותאם (${fontTarget === 'donor' ? 'מתרימים' : 'כותרות'}): ${rawName}`);
     await saveData(env, data);
     return jsonResponse({ status: 'ok', fontUrl: fullUrl, target: fontTarget, size: putResult.size, data });
+  }
+
+  if (headerAction === 'upload_slide_binary') {
+    if (!Array.isArray(data.slides)) data.slides = [];
+    const newSlide = {
+      id: slideId,
+      key: objectKey,
+      url: fullUrl,
+      name: rawName,
+      active: true,
+      createdAt: Date.now()
+    };
+    data.slides.push(newSlide);
+    addLog(data, adminActor, 'media', 'upload_slide', `הועלתה שקופית קמפיין חדשה (${rawName})`);
+    await saveData(env, data);
+    return jsonResponse({ status: 'ok', slide: newSlide, size: putResult.size, data });
   }
 
   data.media = {
@@ -1020,6 +1063,65 @@ const ACTION_HANDLERS = {
     }
 
     data.media = nextMedia;
+    await saveData(env, data);
+    return jsonResponse({ status: 'ok', user: authUser, data: sanitizeForRole(data, authUser) });
+  },
+
+  async manage_slides({ req, env, data, authUser }) {
+    const op = String(req.op || '');
+    if (!Array.isArray(data.slides)) data.slides = [];
+    if (!data.slidesConfig || typeof data.slidesConfig !== 'object') {
+      data.slidesConfig = { enabled: false, intervalSec: 180, durationSec: 10, trimBorders: true, triggerNowId: 0, triggerSlideId: '' };
+    }
+
+    if (op === 'update_config') {
+      data.slidesConfig = {
+        ...data.slidesConfig,
+        enabled: Boolean(req.enabled),
+        intervalSec: clamp(req.intervalSec, 15, 3600, 180),
+        durationSec: clamp(req.durationSec, 3, 60, 10),
+        trimBorders: req.trimBorders !== undefined ? Boolean(req.trimBorders) : true
+      };
+      addLog(
+        data,
+        authUser,
+        'media',
+        'slides_config',
+        data.slidesConfig.enabled
+          ? `שקופיות קמפיין הופעלו (כל ${data.slidesConfig.intervalSec} שנ׳ למשך ${data.slidesConfig.durationSec} שנ׳)`
+          : 'הצגת שקופיות קמפיין מחזורית כובתה'
+      );
+    } else if (op === 'toggle_slide') {
+      const slideId = String(req.slideId || '');
+      let targetName = '';
+      let nextState = true;
+      data.slides = data.slides.map(s => {
+        if (s.id !== slideId) return s;
+        targetName = s.name || s.id;
+        nextState = s.active === false;
+        return { ...s, active: nextState };
+      });
+      if (targetName) {
+        addLog(data, authUser, 'media', 'toggle_slide', `שקופית "${targetName}" ${nextState ? 'הופעלה' : 'הושבתה'}`);
+      }
+    } else if (op === 'delete_slide') {
+      const slideId = String(req.slideId || '');
+      const found = data.slides.find(s => s.id === slideId);
+      data.slides = data.slides.filter(s => s.id !== slideId);
+      if (found) {
+        if (found.key && env['dinner-assets']) {
+          await env['dinner-assets'].delete(found.key).catch(() => {});
+        }
+        addLog(data, authUser, 'media', 'delete_slide', `נמחקה שקופית קמפיין (${found.name || found.id})`);
+      }
+    } else if (op === 'trigger_now') {
+      data.slidesConfig.triggerNowId = Date.now();
+      data.slidesConfig.triggerSlideId = String(req.slideId || '');
+      addLog(data, authUser, 'media', 'trigger_slide', 'שודרה שקופית קמפיין מיידית למסך הראשי');
+    } else {
+      return errorResponse('פעולת שקופיות לא מוכרת', 400);
+    }
+
     await saveData(env, data);
     return jsonResponse({ status: 'ok', user: authUser, data: sanitizeForRole(data, authUser) });
   }
